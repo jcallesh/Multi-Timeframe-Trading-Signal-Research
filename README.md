@@ -2,13 +2,13 @@
 
 A small study project on trading signals. It trades TSLA on hourly bars and uses the daily chart as context.
 
-**The question:** can a few simple rules on the hourly chart beat simply holding SPY once fees are paid?
+**The question.** Can a few simple rules on the hourly chart beat simply holding SPY once fees are paid?
 
-**The short answer:** no. On the test period, which no rule or setting was chosen on, none of the strategies beat holding SPY. The best one, mean reversion, reached a Sharpe ratio of 0.29 with its default settings and 0.61 with the settings chosen on the train part, against 0.99 for SPY. The project is about how to test an idea honestly, not about finding a winning strategy.
+**The short answer.** No. On the test period, which no rule or setting was chosen on, none of the strategies beat holding SPY. The best one, mean reversion, reached a Sharpe ratio of 0.29 with its default settings and 0.61 with the settings chosen on the train part, against 0.99 for SPY. The project is about how to test an idea honestly.
 
 ## What the study does
 
-`research_pipeline.ipynb` goes in order, and each step adds one idea on top of the previous one:
+`research_pipeline.ipynb` goes in order, and each step adds one idea on top of the previous one.
 
 1. Download hourly TSLA and SPY bars and daily TSLA bars from Yahoo Finance.
 2. Build a daily trend state (up, down or neutral) from the 20-day moving average.
@@ -33,7 +33,7 @@ A small study project on trading signals. It trades TSLA on hourly bars and uses
 
 ## Results
 
-These numbers come from the run saved in the notebook: 5,075 hourly bars from 2023-12-04 to 2026-10-30. The table covers the test period only, which is the last 30% of the bars.
+These numbers come from the run saved in the notebook, with 5,075 hourly bars from 2023-12-04 to 2026-10-30. The table covers the test period only, which is the last 30% of the bars.
 
 | Strategy | Total return | Sharpe | Max drawdown | Trades |
 |---|---:|---:|---:|---:|
@@ -70,8 +70,44 @@ jupyter notebook
 
 Then open `research_pipeline.ipynb` and run the cells from top to bottom.
 
+## API
+
+`trading.py` holds the functions of the notebook, and `app.py` serves two of them with FastAPI.
+
+| Endpoint | What it returns |
+|---|---|
+| `GET /signals/{symbol}` | The signal of each rule on the last hourly bar (+1 long, -1 short, 0 out) |
+| `GET /backtest/{symbol}` | The stats of each rule on the test part, next to buying and holding the symbol and SPY |
+
+A symbol that Yahoo Finance does not know gets a 404. If Yahoo Finance does not answer, the API returns a 503.
+
+Start the server from the repo folder.
+
+```
+uvicorn app:app --reload
+```
+
+Then open http://127.0.0.1:8000/docs to try both endpoints, or call them from a terminal.
+
+```
+curl http://127.0.0.1:8000/signals/TSLA
+curl http://127.0.0.1:8000/backtest/TSLA
+```
+
+The first call returns something like this.
+
+```json
+{"symbol": "TSLA", "bar": "2026-12-09 15:30:00-05:00", "signals": {"SMA cross": -1, "Momentum": -1, "Mean reversion": 1}}
+```
+
+The tests in `test_app.py` replace the Yahoo Finance download with synthetic prices, so they run without internet.
+
+```
+pytest -q
+```
+
 ## Tools
 
-Python, pandas, NumPy, scikit-learn, matplotlib and yfinance.
+Python, pandas, NumPy, scikit-learn, matplotlib, yfinance, FastAPI and pytest.
 
 This is for learning only. It is not financial advice.

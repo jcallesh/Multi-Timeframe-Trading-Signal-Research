@@ -4,3 +4,7 @@ matplotlib
 yfinance
 scikit-learn
 jupyter
+fastapi
+uvicorn
+pytest
+httpx
