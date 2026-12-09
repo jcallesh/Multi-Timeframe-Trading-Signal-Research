@@ -87,6 +87,13 @@ Start the server from the repo folder.
 uvicorn app:app --reload
 ```
 
+It also runs in Docker.
+
+```
+docker build -t trading-api .
+docker run -p 8000:8000 trading-api
+```
+
 Then open http://127.0.0.1:8000/docs to try both endpoints, or call them from a terminal.
 
 ```
@@ -108,6 +115,6 @@ pytest -q
 
 ## Tools
 
-Python, pandas, NumPy, scikit-learn, matplotlib, yfinance, FastAPI and pytest.
+Python, pandas, NumPy, scikit-learn, matplotlib, yfinance, FastAPI, pytest and Docker.
 
 This is for learning only. It is not financial advice.
