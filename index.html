@@ -298,6 +298,22 @@
       border-radius: 4px;
       color: var(--text);
     }
+
+    .title p.live-status.on::before {
+      content: "\25CF";
+      color: var(--up);
+      margin-right: 6px;
+    }
+
+    .credit {
+      font-size: 0.75rem;
+      color: var(--muted);
+      text-align: center;
+    }
+
+    .credit a {
+      color: var(--accent);
+    }
   </style>
 </head>
 <body>
@@ -306,6 +322,7 @@
       <div class="title">
         <h1>Multi-Timeframe Trading Signals</h1>
         <p>Hourly bars, latest rule signals, and cost-adjusted backtest vs SPY</p>
+        <p class="live-status" id="live-status"></p>
       </div>
       <form class="controls" id="controls-form">
         <div class="field">
@@ -367,15 +384,15 @@
         </table>
       </div>
       <p class="methodology" id="methodology-note">
-        Methodology: Signals observed at bar <code>t</code> close are executed at bar <code>t+1</code> (no lookahead).
-        The test set is the last 30% of hourly bars aligned with <code>SPY</code>.
-        <strong>Net Return</strong> deducts flat fees ($5/trade, 2 fees on reversals) and optional slippage before each bar return.
-        <strong>Sharpe</strong> uses annualized simple excess returns (<code>252 * 7</code> regular-session hourly bars/year for US equities;
-        returns <code>N/A</code> when return volatility is zero).
-        <strong>Max Drawdown</strong> includes initial capital ($10,000) in the peak calculation.
-        Data comes free and delayed from Yahoo Finance. Educational research only, not financial advice.
+        A signal seen at the close of bar <code>t</code> is traded on bar <code>t+1</code>, and the test part is the last 30% of the hourly bars shared with SPY.
+        Each strategy starts with $10,000 and pays $5 per trade, two on a reversal, plus the slippage above.
+        Prices come from Yahoo Finance with a delay. This is for learning only and is not financial advice.
       </p>
     </section>
+
+    <footer class="credit">
+      Chart by <a href="https://www.tradingview.com/" target="_blank" rel="noopener">TradingView Lightweight Charts&trade;</a>, Copyright (c) 2024 TradingView, Inc.
+    </footer>
   </div>
 
   <script>
@@ -392,10 +409,17 @@
     const signalsGrid = document.getElementById("signals-grid");
     const backtestMeta = document.getElementById("backtest-meta");
     const backtestBody = document.getElementById("backtest-body");
+    const liveStatus = document.getElementById("live-status");
+
+    const REFRESH_MS = 60_000;   // the server keeps Yahoo data for 50 s, so each refresh gets new bars
 
     let chart = null;
     let candleSeries = null;
     let volumeSeries = null;
+    let currentSymbol = null;    // the symbol on screen, so a late answer for another symbol is ignored
+    let lastBarTime = null;      // time of the newest candle on the chart
+    let lastUpdate = null;
+    let refreshing = false;
 
     function setStatus(message, kind = "info") {
       if (!message) {
@@ -422,10 +446,41 @@
       return `$${value.toFixed(2)}`;
     }
 
+    // Lightweight Charts shows every time in UTC, so the clock time of the exchange is passed as if it were UTC
     function parseTimestamp(raw) {
-      const normalized = String(raw).trim().replace(" ", "T");
-      const ms = Date.parse(normalized);
+      const clock = String(raw).trim().replace(" ", "T").slice(0, 19);
+      const ms = Date.parse(`${clock}Z`);
       return Number.isNaN(ms) ? null : Math.floor(ms / 1000);
+    }
+
+    function newYorkClock(date = new Date()) {
+      const parts = new Intl.DateTimeFormat("en-US", {
+        timeZone: "America/New_York",
+        weekday: "short",
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        hourCycle: "h23",
+      }).formatToParts(date);
+      return Object.fromEntries(parts.map((part) => [part.type, part.value]));
+    }
+
+    // Regular session of the New York exchanges, Monday to Friday from 9:30 to 16:00 (holidays are not checked)
+    function marketOpen(date = new Date()) {
+      const clock = newYorkClock(date);
+      if (clock.weekday === "Sat" || clock.weekday === "Sun") return false;
+      const minutes = Number(clock.hour) * 60 + Number(clock.minute);
+      return minutes >= 9 * 60 + 30 && minutes < 16 * 60 + 5;   // 5 more minutes to get the final close of the day
+    }
+
+    function showLiveStatus() {
+      const open = marketOpen();
+      const live = open && !document.hidden;
+      const state = live ? "Live, refreshing every minute" : open ? "Paused while the tab is hidden" : "New York market closed";
+      const clock = lastUpdate ? newYorkClock(lastUpdate) : null;
+      const updated = clock ? ` · updated ${clock.hour}:${clock.minute}:${clock.second} New York time` : "";
+      liveStatus.textContent = state + updated;
+      liveStatus.className = live ? "live-status on" : "live-status";
     }
 
     function ensureChart() {
@@ -488,13 +543,7 @@
       return true;
     }
 
-    function renderBars(symbol, rows) {
-      chartTitle.textContent = `${symbol} Hourly Chart (60d)`;
-      if (!Array.isArray(rows) || rows.length === 0) {
-        chartMeta.textContent = "No bars returned";
-        return;
-      }
-
+    function toSeries(rows) {
       const byTime = new Map();
       for (const row of rows) {
         const time = parseTimestamp(row.Datetime);
@@ -522,19 +571,65 @@
           });
         }
       }
+      return { candles, volumes };
+    }
 
+    function describeBars(rows, count) {
       const last = rows[rows.length - 1];
-      chartMeta.textContent = `${candles.length} bars · last close ${last.Close.toFixed(2)} (${last.Datetime})`;
+      chartMeta.textContent = `${count} bars · last close ${last.Close.toFixed(2)} (${last.Datetime})`;
+    }
 
-      if (!ensureChart()) return;
+    function clearBars() {
+      lastBarTime = null;
+      if (candleSeries) {
+        candleSeries.setData([]);
+        volumeSeries.setData([]);
+      }
+    }
+
+    function renderBars(symbol, rows) {
+      chartTitle.textContent = `${symbol} Hourly Chart (60d)`;
+      clearBars();
+      if (!Array.isArray(rows) || rows.length === 0) {
+        chartMeta.textContent = "No bars returned";
+        return;
+      }
+
+      const { candles, volumes } = toSeries(rows);
+      describeBars(rows, candles.length);
+
+      if (!ensureChart() || candles.length === 0) return;
       candleSeries.setData(candles);
       volumeSeries.setData(volumes);
       chart.timeScale().fitContent();
+      lastBarTime = candles[candles.length - 1].time;
+    }
+
+    // On a refresh only the newest candles change, so they are updated in place and the zoom stays where it was
+    function updateBars(rows) {
+      if (lastBarTime === null) {
+        renderBars(currentSymbol, rows);
+        return;
+      }
+      if (!Array.isArray(rows) || rows.length === 0) return;
+
+      const { candles, volumes } = toSeries(rows);
+      if (candles.length === 0) return;
+      describeBars(rows, candles.length);
+      for (const candle of candles) {
+        if (candle.time >= lastBarTime) candleSeries.update(candle);
+      }
+      for (const volume of volumes) {
+        if (volume.time >= lastBarTime) volumeSeries.update(volume);
+      }
+      lastBarTime = Math.max(lastBarTime, candles[candles.length - 1].time);
     }
 
     function renderSignals(payload) {
       signalsGrid.innerHTML = "";
-      signalsMeta.textContent = `Last bar: ${payload.bar}`;
+      // While the market is open the last hourly bar has not closed yet
+      const note = marketOpen() ? " (still open, so the signals can change before it closes)" : "";
+      signalsMeta.textContent = `Last bar: ${payload.bar}${note}`;
 
       for (const [name, value] of Object.entries(payload.signals || {})) {
         const card = document.createElement("div");
@@ -609,13 +704,20 @@
       const res = await fetch(url);
       if (!res.ok) {
         let detail = `HTTP ${res.status}`;
+        let reason = "";
         try {
           const body = await res.json();
-          if (body && body.detail) detail = `${res.status}: ${body.detail}`;
+          if (body && body.detail) {
+            detail = `${res.status}: ${body.detail}`;
+            reason = body.detail;
+          }
         } catch (_) {
           // Keep HTTP status fallback
         }
-        throw new Error(detail);
+        const error = new Error(detail);
+        error.status = res.status;
+        error.reason = reason;
+        throw error;
       }
       return { data: await res.json(), headers: res.headers };
     }
@@ -624,6 +726,7 @@
       const sym = symbol.trim().toUpperCase();
       if (!sym) return;
       symbolInput.value = sym;
+      currentSymbol = sym;
 
       const rfPct = Number(rfInput.value || 0);
       const rfRate = Number.isFinite(rfPct) ? Math.max(0, rfPct / 100) : 0;
@@ -651,6 +754,7 @@
       } else {
         chartTitle.textContent = `${sym} Hourly Chart (60d)`;
         chartMeta.textContent = "Unavailable";
+        clearBars();
         errors.push(`Bars: ${barsRes.reason.message}`);
       }
 
@@ -664,6 +768,15 @@
 
       if (btRes.status === "fulfilled") {
         renderBacktest(btRes.value.data, btRes.value.headers);
+      } else if (btRes.reason.status === 422) {
+        // A symbol on other hours than SPY (crypto, currencies) is not an error, it just has no backtest
+        backtestBody.innerHTML = "";
+        const row = document.createElement("tr");
+        const cell = makeCell(btRes.reason.reason, "muted");
+        cell.colSpan = 10;
+        row.appendChild(cell);
+        backtestBody.appendChild(row);
+        backtestMeta.textContent = "Not available";
       } else {
         backtestBody.innerHTML = "";
         backtestMeta.textContent = "Unavailable";
@@ -678,13 +791,39 @@
         setStatus("");
       }
 
+      if (barsRes.status === "fulfilled" || sigRes.status === "fulfilled") lastUpdate = new Date();
+      showLiveStatus();
       loadBtn.disabled = false;
+    }
+
+    // Asks again for the bars and the signals of the symbol on screen. The backtest covers 730 days, so one more bar barely moves it
+    async function refreshLive() {
+      showLiveStatus();
+      if (!currentSymbol || refreshing || loadBtn.disabled || document.hidden || !marketOpen()) return;
+
+      refreshing = true;
+      const sym = currentSymbol;
+      const [barsRes, sigRes] = await Promise.allSettled([
+        fetchJson(`/bars/${encodeURIComponent(sym)}`),
+        fetchJson(`/signals/${encodeURIComponent(sym)}`),
+      ]);
+      refreshing = false;
+
+      // If another symbol was loaded while waiting, these answers belong to the old one
+      if (sym !== currentSymbol) return;
+      if (barsRes.status === "fulfilled") updateBars(barsRes.value.data);
+      if (sigRes.status === "fulfilled") renderSignals(sigRes.value.data);
+      if (barsRes.status === "fulfilled" || sigRes.status === "fulfilled") lastUpdate = new Date();
+      showLiveStatus();
     }
 
     form.addEventListener("submit", (event) => {
       event.preventDefault();
       loadSymbol(symbolInput.value);
     });
+
+    setInterval(refreshLive, REFRESH_MS);
+    document.addEventListener("visibilitychange", refreshLive);
 
     loadSymbol(symbolInput.value);
   </script>

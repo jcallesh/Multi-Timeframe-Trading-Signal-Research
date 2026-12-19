@@ -26,9 +26,12 @@ app = FastAPI(title="Multi-timeframe trading signals")
 
 
 def _call_provider(action, context: str):
-    """Run a provider-backed action and map data vs availability failures to HTTP codes."""
+    """Run a call that downloads from Yahoo Finance and turn its errors into HTTP codes."""
     try:
         return action()
+    except trading.OtherHours as error:
+        # The symbol exists but cannot be compared with SPY, so it is not a 404
+        raise HTTPException(status_code=422, detail=str(error)) from error
     except ValueError as error:
         # download() and validation raise ValueError when Yahoo has no usable data
         raise HTTPException(status_code=404, detail=str(error)) from error
@@ -49,7 +52,7 @@ def index():
 
 @app.get("/health")
 def health():
-    """Lightweight liveness check."""
+    """A short answer while the server is up."""
     return {"status": "ok"}
 
 

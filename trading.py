@@ -2,8 +2,9 @@
 ===============================================================================
 Name        : trading.py
 Author      : Juan Calles Hansen
-Description : The functions of research_pipeline.ipynb, ready to be used by
-              the API in app.py
+Description : The rules and the backtest of research_pipeline.ipynb, used by
+              the API in app.py. The backtest also takes slippage and a
+              risk-free rate
 
 example:
     from trading import run_backtest
@@ -24,9 +25,13 @@ FEE = 5.0
 BARS_PER_YEAR = 252 * 7   # ~7 regular-session hourly bars/day for US equities (last bar is 30 min)
 TEST_SHARE = 0.30         # the last 30% of the data is kept for testing
 MIN_TEST_BARS = 30        # minimum overlapping bars required to score a test window
-CACHE_TTL_SECONDS = 300   # 5-minute in-memory TTL cache to reduce repeated Yahoo requests
+CACHE_TTL_SECONDS = 50    # a bit less than the 1-minute refresh of the dashboard, so each refresh gets new bars
 
 _cache: dict[tuple[str, str, str], tuple[float, pd.DataFrame]] = {}
+
+
+class OtherHours(ValueError):
+    """The symbol has data, but none of its hourly bars falls on the hours of the benchmark."""
 
 
 def clear_cache():
@@ -76,7 +81,7 @@ RULES = {"SMA cross": sma_cross, "Momentum": momentum, "Mean reversion": mean_re
 
 
 def backtest(signal, df, fee=FEE, slippage_bps=0.0):
-    """Bar-by-bar backtest with lagged execution (t -> t+1) and explicit gross vs net equity."""
+    """A signal seen at the close of bar t is traded on bar t+1. Equity is kept with and without costs."""
     if df.empty:
         raise ValueError("cannot run backtest on empty price data")
     if fee < 0 or slippage_bps < 0:
@@ -90,6 +95,7 @@ def backtest(signal, df, fee=FEE, slippage_bps=0.0):
     reversed_ = (position * prev_pos) < 0
     trades = changed.astype(int) + reversed_.astype(int)
 
+    # Simple returns, because a short earns -R on each bar and exp(-r) - 1 = -R / (1 + R) would overstate it
     bar_ret = np.exp(df["ret"].to_numpy()) - 1.0
     pos_arr = position.to_numpy()
     trade_arr = trades.to_numpy()
@@ -127,7 +133,7 @@ def backtest(signal, df, fee=FEE, slippage_bps=0.0):
 
 
 def stats(bt, risk_free_rate=0.0):
-    """Performance metrics using simple excess returns, initial-capital peak, and net vs gross equity."""
+    """The stats of a backtest. The Sharpe ratio uses simple returns over the risk-free rate."""
     if bt.empty:
         raise ValueError("cannot compute stats on an empty backtest")
 
@@ -166,7 +172,7 @@ def stats(bt, risk_free_rate=0.0):
 
 
 def latest_bars(symbol, interval="1h", period="60d"):
-    """Recent OHLCV bars for charting, robust to Datetime or Date index names."""
+    """Recent bars for the chart. The index is called Datetime for hourly bars and Date for daily ones."""
     df = download(symbol, interval, period)
     time_col = df.index.name or "index"
     records = df.reset_index()
@@ -177,7 +183,8 @@ def latest_bars(symbol, interval="1h", period="60d"):
 
 def latest_signals(symbol):
     """What each rule says on the last hourly bar of symbol (+1 long, -1 short, 0 out)."""
-    hourly = download(symbol, "1h", "730d")
+    # 60 days (~400 bars) are enough for the 100-bar average, and /bars downloads the same data
+    hourly = download(symbol, "1h", "60d")
     # During market hours the last bar is still open, so we return its time with the signals
     return {
         "symbol": symbol,
@@ -192,6 +199,9 @@ def run_backtest_with_meta(symbol, fee=FEE, slippage_bps=0.0, risk_free_rate=0.0
     bench = download(BENCHMARK, "1h", "730d")
 
     common = hourly.index.intersection(bench.index)
+    if common.empty:
+        # Crypto and currencies trade around the clock with bars on the hour, and SPY bars start at :30 in New York
+        raise OtherHours(f"{symbol} does not trade on the same hours as {BENCHMARK}, so it has no backtest")
     hourly, bench = hourly.loc[common].copy(), bench.loc[common].copy()
 
     split = int(len(hourly) * (1 - TEST_SHARE))

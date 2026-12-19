@@ -27,7 +27,7 @@ To avoid data leakage
 ## Limitations
 
 - The data comes live from Yahoo Finance, so the numbers change every time you run the notebook.
-- The study uses one stock, one test period and a flat fee, with no slippage model.
+- The study uses one stock, one test period and a flat fee. The API can add slippage, but the notebook does not.
 
 ## How to run
 
@@ -38,26 +38,21 @@ jupyter notebook
 
 Then open `research_pipeline.ipynb` and run the cells from top to bottom.
 
-## API and Dashboard
+## API and dashboard
 
-`trading.py` holds the reusable functions, `app.py` serves them with FastAPI, and `index.html` provides a free single-page dashboard (candlestick chart using TradingView Lightweight Charts Apache 2.0 via CDN, symbol selector, latest signals, and backtest table).
+`trading.py` holds the rules and the backtest of the notebook, and `app.py` serves them with FastAPI. The page at `/` draws the hourly chart of any symbol with TradingView Lightweight Charts and shows its signals and its backtest.
 
 | Endpoint | What it returns |
 |---|---|
-| `GET /` | The `index.html` dashboard |
-| `GET /health` | Simple liveness check (`{"status": "ok"}`) |
-| `GET /bars/{symbol}` | Recent hourly OHLCV bars (60d) for charting |
+| `GET /` | The dashboard in `index.html` |
+| `GET /health` | A short answer while the server is up |
+| `GET /bars/{symbol}` | The hourly bars of the last 60 days, for the chart |
 | `GET /signals/{symbol}` | The signal of each rule on the last hourly bar (+1 long, -1 short, 0 out) |
-| `GET /backtest/{symbol}` | Test-part stats of each rule next to buying and holding the symbol and SPY (optional query params: `risk_free_rate`, `slippage_bps`) |
+| `GET /backtest/{symbol}` | The stats of each rule on the test part, next to buying and holding the symbol and SPY |
 
-Yahoo Finance downloads are cached in memory for 5 minutes (TTL) to avoid repeated requests when the dashboard loads multiple endpoints in parallel. A symbol with no usable data gets a `404`. If Yahoo Finance does not answer, the API returns a `503`.
+`/backtest` also takes a slippage in basis points (`slippage_bps`) and a yearly risk-free rate for the Sharpe ratio (`risk_free_rate`). Its `total return` pays fees and slippage, and `gross return` is the same return before them. The test dates come in the `X-Test-Start` and `X-Test-End` headers.
 
-### Evaluation methodology (`trading.py`)
-
-- **Net vs gross return:** `total return` is net of costs (flat fee of `$5` per trade, 2 fees on reversals, plus optional `slippage_bps` on position changes), charged before applying each bar's return. `gross return` omits costs and `cost drag = gross return - total return`.
-- **Sharpe ratio:** Computed on annualized **simple excess returns** (`252 * 7` regular-session hourly bars/year for US equities, with optional annualized `risk_free_rate`, defaulting to `0.0`). Returns `null` (`N/A` in the UI) when return volatility is zero.
-- **Max drawdown:** Uses `cummax().clip(lower=CAPITAL)` so any loss from initial capital on the first active bar is counted.
-- **Test metadata:** `/backtest/{symbol}` includes `X-Test-Start`, `X-Test-End`, `X-Test-Bars`, `X-Fee`, `X-Slippage-Bps`, and `X-Risk-Free-Rate` response headers.
+While the New York market is open and the tab is visible, the page asks for the bars and the signals again every minute and only redraws the last candles. Downloads from Yahoo Finance stay in memory for 50 seconds, so each refresh gets new bars and several tabs share one download. A symbol that Yahoo Finance does not know gets a 404. If Yahoo Finance does not answer, the API returns a 503. Crypto and currencies like BTC-USD trade on other hours than SPY, so `/backtest` answers them with a 422, but the chart and the signals still work.
 
 Start the server from the repo folder.
 

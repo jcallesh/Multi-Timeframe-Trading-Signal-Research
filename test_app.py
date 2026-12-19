@@ -182,6 +182,21 @@ def test_stats_net_vs_gross_return_and_slippage():
     assert result["fees"] == pytest.approx(5.0 + trading.CAPITAL * 0.001, abs=1e-9)
 
 
+def test_backtest_other_hours(monkeypatch):
+    def download_on_the_hour(symbol, interval, period):
+        # Like BTC-USD, whose hourly bars start on the hour while SPY bars start at :30
+        if symbol == "BTC-USD":
+            df = fake_download("TSLA", interval, period)
+            df.index = df.index + pd.Timedelta(minutes=30)
+            return df
+        return fake_download(symbol, interval, period)
+
+    monkeypatch.setattr(trading, "download", download_on_the_hour)
+    response = client.get("/backtest/BTC-USD")
+    assert response.status_code == 422
+    assert "same hours" in response.json()["detail"]
+
+
 def test_backtest_rejects_short_intersection(monkeypatch):
     def short_download(symbol, interval, period):
         index = pd.date_range("2025-01-02 09:30", periods=20, freq="h")
