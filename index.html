@@ -1,0 +1,692 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Multi-Timeframe Trading Signals</title>
+  <script src="https://unpkg.com/lightweight-charts@4.2.1/dist/lightweight-charts.standalone.production.js"></script>
+  <style>
+    :root {
+      --bg: #0e1116;
+      --panel: #161b22;
+      --border: #2a313c;
+      --text: #e6edf3;
+      --muted: #8b949e;
+      --up: #26a69a;
+      --down: #ef5350;
+      --flat: #8b949e;
+      --accent: #42a5f5;
+      --warn-bg: #2c2115;
+      --warn-border: #8a5a19;
+      --err-bg: #2d1619;
+      --err-border: #8e2b33;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      padding: 20px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      line-height: 1.45;
+    }
+
+    .container {
+      max-width: 1200px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px 18px;
+    }
+
+    .title h1 {
+      margin: 0;
+      font-size: 1.2rem;
+      font-weight: 600;
+    }
+
+    .title p {
+      margin: 2px 0 0;
+      font-size: 0.82rem;
+      color: var(--muted);
+    }
+
+    form.controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      gap: 10px;
+    }
+
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .field label {
+      font-size: 0.72rem;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    .field input {
+      background: var(--bg);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 7px 10px;
+      font-size: 0.9rem;
+    }
+
+    .field input#symbol-input {
+      width: 110px;
+      text-transform: uppercase;
+      font-weight: 600;
+    }
+
+    .field input.num-input {
+      width: 92px;
+    }
+
+    button {
+      background: var(--accent);
+      color: #06121e;
+      border: none;
+      border-radius: 6px;
+      padding: 8px 16px;
+      font-size: 0.9rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    button:disabled {
+      opacity: 0.6;
+      cursor: wait;
+    }
+
+    .status {
+      display: none;
+      padding: 10px 14px;
+      border-radius: 8px;
+      font-size: 0.88rem;
+      border: 1px solid var(--border);
+      background: var(--panel);
+    }
+
+    .status.show {
+      display: block;
+    }
+
+    .status.error {
+      background: var(--err-bg);
+      border-color: var(--err-border);
+      color: #ffb4b8;
+    }
+
+    .status.warn {
+      background: var(--warn-bg);
+      border-color: var(--warn-border);
+      color: #f6cf92;
+    }
+
+    .panel {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px 18px;
+    }
+
+    .panel-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+
+    .panel-header h2 {
+      margin: 0;
+      font-size: 1rem;
+      font-weight: 600;
+    }
+
+    .panel-meta {
+      font-size: 0.8rem;
+      color: var(--muted);
+    }
+
+    #chart-container {
+      width: 100%;
+      height: 420px;
+      position: relative;
+    }
+
+    .chart-fallback {
+      height: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--muted);
+      font-size: 0.9rem;
+      text-align: center;
+      padding: 20px;
+    }
+
+    .signals-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 12px;
+    }
+
+    .signal-card {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .signal-name {
+      font-size: 0.9rem;
+      font-weight: 500;
+    }
+
+    .badge {
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+
+    .badge.long {
+      background: rgba(38, 166, 154, 0.18);
+      color: var(--up);
+      border: 1px solid rgba(38, 166, 154, 0.45);
+    }
+
+    .badge.short {
+      background: rgba(239, 83, 80, 0.18);
+      color: var(--down);
+      border: 1px solid rgba(239, 83, 80, 0.45);
+    }
+
+    .badge.flat {
+      background: rgba(139, 148, 158, 0.15);
+      color: var(--flat);
+      border: 1px solid rgba(139, 148, 158, 0.4);
+    }
+
+    .table-wrap {
+      overflow-x: auto;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.86rem;
+    }
+
+    th, td {
+      padding: 9px 10px;
+      border-bottom: 1px solid var(--border);
+      text-align: right;
+      white-space: nowrap;
+    }
+
+    th:first-child, td:first-child {
+      text-align: left;
+      font-weight: 500;
+    }
+
+    th {
+      color: var(--muted);
+      font-weight: 600;
+      font-size: 0.76rem;
+      text-transform: uppercase;
+      letter-spacing: 0.03em;
+    }
+
+    tbody tr:hover {
+      background: rgba(255, 255, 255, 0.02);
+    }
+
+    .pos {
+      color: var(--up);
+    }
+
+    .neg {
+      color: var(--down);
+    }
+
+    .muted {
+      color: var(--muted);
+    }
+
+    .methodology {
+      font-size: 0.78rem;
+      color: var(--muted);
+      margin-top: 12px;
+      line-height: 1.5;
+    }
+
+    .methodology code {
+      background: var(--bg);
+      padding: 1px 5px;
+      border-radius: 4px;
+      color: var(--text);
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="title">
+        <h1>Multi-Timeframe Trading Signals</h1>
+        <p>Hourly bars, latest rule signals, and cost-adjusted backtest vs SPY</p>
+      </div>
+      <form class="controls" id="controls-form">
+        <div class="field">
+          <label for="symbol-input">Symbol</label>
+          <input id="symbol-input" type="text" value="TSLA" maxlength="16" required />
+        </div>
+        <div class="field">
+          <label for="rf-input">Risk-free (%)</label>
+          <input id="rf-input" class="num-input" type="number" step="0.1" min="0" max="100" value="0" />
+        </div>
+        <div class="field">
+          <label for="slippage-input">Slippage (bps)</label>
+          <input id="slippage-input" class="num-input" type="number" step="1" min="0" max="500" value="0" />
+        </div>
+        <button id="load-btn" type="submit">Load</button>
+      </form>
+    </header>
+
+    <div id="status-banner" class="status" role="status" aria-live="polite"></div>
+
+    <section class="panel">
+      <div class="panel-header">
+        <h2 id="chart-title">Hourly Chart (60d)</h2>
+        <span class="panel-meta" id="chart-meta">Loading...</span>
+      </div>
+      <div id="chart-container"></div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-header">
+        <h2>Latest Signals</h2>
+        <span class="panel-meta" id="signals-meta">-</span>
+      </div>
+      <div class="signals-grid" id="signals-grid"></div>
+    </section>
+
+    <section class="panel">
+      <div class="panel-header">
+        <h2>Test-Period Backtest</h2>
+        <span class="panel-meta" id="backtest-meta">-</span>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Strategy</th>
+              <th>Net Return</th>
+              <th>Gross Return</th>
+              <th>Cost Drag</th>
+              <th>Volatility</th>
+              <th>Sharpe</th>
+              <th>Max Drawdown</th>
+              <th>Trades</th>
+              <th>Total Costs</th>
+              <th>Time in Market</th>
+            </tr>
+          </thead>
+          <tbody id="backtest-body"></tbody>
+        </table>
+      </div>
+      <p class="methodology" id="methodology-note">
+        Methodology: Signals observed at bar <code>t</code> close are executed at bar <code>t+1</code> (no lookahead).
+        The test set is the last 30% of hourly bars aligned with <code>SPY</code>.
+        <strong>Net Return</strong> deducts flat fees ($5/trade, 2 fees on reversals) and optional slippage before each bar return.
+        <strong>Sharpe</strong> uses annualized simple excess returns (<code>252 * 7</code> regular-session hourly bars/year for US equities;
+        returns <code>N/A</code> when return volatility is zero).
+        <strong>Max Drawdown</strong> includes initial capital ($10,000) in the peak calculation.
+        Data comes free and delayed from Yahoo Finance. Educational research only, not financial advice.
+      </p>
+    </section>
+  </div>
+
+  <script>
+    const form = document.getElementById("controls-form");
+    const symbolInput = document.getElementById("symbol-input");
+    const rfInput = document.getElementById("rf-input");
+    const slippageInput = document.getElementById("slippage-input");
+    const loadBtn = document.getElementById("load-btn");
+    const statusBanner = document.getElementById("status-banner");
+    const chartTitle = document.getElementById("chart-title");
+    const chartMeta = document.getElementById("chart-meta");
+    const chartContainer = document.getElementById("chart-container");
+    const signalsMeta = document.getElementById("signals-meta");
+    const signalsGrid = document.getElementById("signals-grid");
+    const backtestMeta = document.getElementById("backtest-meta");
+    const backtestBody = document.getElementById("backtest-body");
+
+    let chart = null;
+    let candleSeries = null;
+    let volumeSeries = null;
+
+    function setStatus(message, kind = "info") {
+      if (!message) {
+        statusBanner.textContent = "";
+        statusBanner.className = "status";
+        return;
+      }
+      statusBanner.textContent = message;
+      statusBanner.className = `status show ${kind}`;
+    }
+
+    function fmtPct(value) {
+      if (value === null || value === undefined || !Number.isFinite(value)) return "N/A";
+      return `${(value * 100).toFixed(2)}%`;
+    }
+
+    function fmtNum(value, decimals = 3) {
+      if (value === null || value === undefined || !Number.isFinite(value)) return "N/A";
+      return value.toFixed(decimals);
+    }
+
+    function fmtUsd(value) {
+      if (value === null || value === undefined || !Number.isFinite(value)) return "N/A";
+      return `$${value.toFixed(2)}`;
+    }
+
+    function parseTimestamp(raw) {
+      const normalized = String(raw).trim().replace(" ", "T");
+      const ms = Date.parse(normalized);
+      return Number.isNaN(ms) ? null : Math.floor(ms / 1000);
+    }
+
+    function ensureChart() {
+      if (typeof window.LightweightCharts === "undefined") {
+        chartContainer.innerHTML = "";
+        const fallback = document.createElement("div");
+        fallback.className = "chart-fallback";
+        fallback.textContent =
+          "Could not load Lightweight Charts from CDN. Check your internet connection; signals and backtest tables still work.";
+        chartContainer.appendChild(fallback);
+        return false;
+      }
+      if (chart) return true;
+
+      chartContainer.innerHTML = "";
+      chart = window.LightweightCharts.createChart(chartContainer, {
+        layout: {
+          background: { color: "#161b22" },
+          textColor: "#c9d1d9",
+        },
+        grid: {
+          vertLines: { color: "rgba(255, 255, 255, 0.05)" },
+          horzLines: { color: "rgba(255, 255, 255, 0.05)" },
+        },
+        crosshair: {
+          mode: window.LightweightCharts.CrosshairMode.Normal,
+        },
+        rightPriceScale: {
+          borderColor: "#2a313c",
+        },
+        timeScale: {
+          borderColor: "#2a313c",
+          timeVisible: true,
+          secondsVisible: false,
+        },
+      });
+
+      candleSeries = chart.addCandlestickSeries({
+        upColor: "#26a69a",
+        downColor: "#ef5350",
+        borderUpColor: "#26a69a",
+        borderDownColor: "#ef5350",
+        wickUpColor: "#26a69a",
+        wickDownColor: "#ef5350",
+      });
+
+      volumeSeries = chart.addHistogramSeries({
+        priceFormat: { type: "volume" },
+        priceScaleId: "",
+      });
+      volumeSeries.priceScale().applyOptions({
+        scaleMargins: { top: 0.8, bottom: 0 },
+      });
+
+      window.addEventListener("resize", () => {
+        if (chart) {
+          chart.applyOptions({ width: chartContainer.clientWidth });
+        }
+      });
+      return true;
+    }
+
+    function renderBars(symbol, rows) {
+      chartTitle.textContent = `${symbol} Hourly Chart (60d)`;
+      if (!Array.isArray(rows) || rows.length === 0) {
+        chartMeta.textContent = "No bars returned";
+        return;
+      }
+
+      const byTime = new Map();
+      for (const row of rows) {
+        const time = parseTimestamp(row.Datetime);
+        if (time === null) continue;
+        byTime.set(time, row);
+      }
+
+      const sortedTimes = Array.from(byTime.keys()).sort((a, b) => a - b);
+      const candles = [];
+      const volumes = [];
+      for (const time of sortedTimes) {
+        const r = byTime.get(time);
+        candles.push({
+          time,
+          open: r.Open,
+          high: r.High,
+          low: r.Low,
+          close: r.Close,
+        });
+        if (typeof r.Volume === "number" && Number.isFinite(r.Volume)) {
+          volumes.push({
+            time,
+            value: r.Volume,
+            color: r.Close >= r.Open ? "rgba(38, 166, 154, 0.35)" : "rgba(239, 83, 80, 0.35)",
+          });
+        }
+      }
+
+      const last = rows[rows.length - 1];
+      chartMeta.textContent = `${candles.length} bars · last close ${last.Close.toFixed(2)} (${last.Datetime})`;
+
+      if (!ensureChart()) return;
+      candleSeries.setData(candles);
+      volumeSeries.setData(volumes);
+      chart.timeScale().fitContent();
+    }
+
+    function renderSignals(payload) {
+      signalsGrid.innerHTML = "";
+      signalsMeta.textContent = `Last bar: ${payload.bar}`;
+
+      for (const [name, value] of Object.entries(payload.signals || {})) {
+        const card = document.createElement("div");
+        card.className = "signal-card";
+
+        const label = document.createElement("span");
+        label.className = "signal-name";
+        label.textContent = name;
+
+        const badge = document.createElement("span");
+        if (value > 0) {
+          badge.className = "badge long";
+          badge.textContent = "+1 Long";
+        } else if (value < 0) {
+          badge.className = "badge short";
+          badge.textContent = "-1 Short";
+        } else {
+          badge.className = "badge flat";
+          badge.textContent = "0 Flat";
+        }
+
+        card.append(label, badge);
+        signalsGrid.appendChild(card);
+      }
+    }
+
+    function makeCell(text, className = "") {
+      const td = document.createElement("td");
+      td.textContent = text;
+      if (className) td.className = className;
+      return td;
+    }
+
+    function renderBacktest(table, headers) {
+      backtestBody.innerHTML = "";
+      const start = headers.get("X-Test-Start");
+      const end = headers.get("X-Test-End");
+      const bars = headers.get("X-Test-Bars");
+      const rf = headers.get("X-Risk-Free-Rate");
+      const slip = headers.get("X-Slippage-Bps");
+      if (start && end && bars) {
+        backtestMeta.textContent = `${bars} bars · ${start.slice(0, 10)} to ${end.slice(0, 10)} · rf ${Number(rf * 100).toFixed(1)}% · slippage ${slip} bps`;
+      } else {
+        backtestMeta.textContent = "Test window (last 30%)";
+      }
+
+      for (const [name, row] of Object.entries(table || {})) {
+        const tr = document.createElement("tr");
+        const net = row["total return"];
+        const gross = row["gross return"];
+        const drag = row["cost drag"];
+        const sharpe = row["sharpe"];
+        const dd = row["max drawdown"];
+
+        tr.append(
+          makeCell(name),
+          makeCell(fmtPct(net), net > 0 ? "pos" : net < 0 ? "neg" : ""),
+          makeCell(fmtPct(gross), gross > 0 ? "pos" : gross < 0 ? "neg" : ""),
+          makeCell(fmtPct(drag), drag > 0 ? "muted" : ""),
+          makeCell(fmtPct(row["volatility"])),
+          makeCell(fmtNum(sharpe, 3), sharpe === null ? "muted" : sharpe > 0 ? "pos" : sharpe < 0 ? "neg" : ""),
+          makeCell(fmtPct(dd), dd < 0 ? "neg" : ""),
+          makeCell(String(row["trades"])),
+          makeCell(fmtUsd(row["fees"])),
+          makeCell(fmtPct(row["time in market"]))
+        );
+        backtestBody.appendChild(tr);
+      }
+    }
+
+    async function fetchJson(url) {
+      const res = await fetch(url);
+      if (!res.ok) {
+        let detail = `HTTP ${res.status}`;
+        try {
+          const body = await res.json();
+          if (body && body.detail) detail = `${res.status}: ${body.detail}`;
+        } catch (_) {
+          // Keep HTTP status fallback
+        }
+        throw new Error(detail);
+      }
+      return { data: await res.json(), headers: res.headers };
+    }
+
+    async function loadSymbol(symbol) {
+      const sym = symbol.trim().toUpperCase();
+      if (!sym) return;
+      symbolInput.value = sym;
+
+      const rfPct = Number(rfInput.value || 0);
+      const rfRate = Number.isFinite(rfPct) ? Math.max(0, rfPct / 100) : 0;
+      const slipBps = Number(slippageInput.value || 0);
+      const cleanSlip = Number.isFinite(slipBps) ? Math.max(0, slipBps) : 0;
+
+      loadBtn.disabled = true;
+      setStatus(`Loading ${sym}...`);
+
+      const btQuery = new URLSearchParams({
+        risk_free_rate: String(rfRate),
+        slippage_bps: String(cleanSlip),
+      });
+
+      const [barsRes, sigRes, btRes] = await Promise.allSettled([
+        fetchJson(`/bars/${encodeURIComponent(sym)}`),
+        fetchJson(`/signals/${encodeURIComponent(sym)}`),
+        fetchJson(`/backtest/${encodeURIComponent(sym)}?${btQuery.toString()}`),
+      ]);
+
+      const errors = [];
+
+      if (barsRes.status === "fulfilled") {
+        renderBars(sym, barsRes.value.data);
+      } else {
+        chartTitle.textContent = `${sym} Hourly Chart (60d)`;
+        chartMeta.textContent = "Unavailable";
+        errors.push(`Bars: ${barsRes.reason.message}`);
+      }
+
+      if (sigRes.status === "fulfilled") {
+        renderSignals(sigRes.value.data);
+      } else {
+        signalsGrid.innerHTML = "";
+        signalsMeta.textContent = "Unavailable";
+        errors.push(`Signals: ${sigRes.reason.message}`);
+      }
+
+      if (btRes.status === "fulfilled") {
+        renderBacktest(btRes.value.data, btRes.value.headers);
+      } else {
+        backtestBody.innerHTML = "";
+        backtestMeta.textContent = "Unavailable";
+        errors.push(`Backtest: ${btRes.reason.message}`);
+      }
+
+      if (errors.length === 3) {
+        setStatus(errors.join(" | "), "error");
+      } else if (errors.length > 0) {
+        setStatus(`Partial load: ${errors.join(" | ")}`, "warn");
+      } else {
+        setStatus("");
+      }
+
+      loadBtn.disabled = false;
+    }
+
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      loadSymbol(symbolInput.value);
+    });
+
+    loadSymbol(symbolInput.value);
+  </script>
+</body>
+</html>

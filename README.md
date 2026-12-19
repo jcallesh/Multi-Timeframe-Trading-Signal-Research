@@ -38,16 +38,26 @@ jupyter notebook
 
 Then open `research_pipeline.ipynb` and run the cells from top to bottom.
 
-## API
+## API and Dashboard
 
-`trading.py` holds the functions of the notebook, and `app.py` serves two of them with FastAPI.
+`trading.py` holds the reusable functions, `app.py` serves them with FastAPI, and `index.html` provides a free single-page dashboard (candlestick chart using TradingView Lightweight Charts Apache 2.0 via CDN, symbol selector, latest signals, and backtest table).
 
 | Endpoint | What it returns |
 |---|---|
+| `GET /` | The `index.html` dashboard |
+| `GET /health` | Simple liveness check (`{"status": "ok"}`) |
+| `GET /bars/{symbol}` | Recent hourly OHLCV bars (60d) for charting |
 | `GET /signals/{symbol}` | The signal of each rule on the last hourly bar (+1 long, -1 short, 0 out) |
-| `GET /backtest/{symbol}` | The stats of each rule on the test part, next to buying and holding the symbol and SPY |
+| `GET /backtest/{symbol}` | Test-part stats of each rule next to buying and holding the symbol and SPY (optional query params: `risk_free_rate`, `slippage_bps`) |
 
-A symbol that Yahoo Finance does not know gets a 404. If Yahoo Finance does not answer, the API returns a 503.
+Yahoo Finance downloads are cached in memory for 5 minutes (TTL) to avoid repeated requests when the dashboard loads multiple endpoints in parallel. A symbol with no usable data gets a `404`. If Yahoo Finance does not answer, the API returns a `503`.
+
+### Evaluation methodology (`trading.py`)
+
+- **Net vs gross return:** `total return` is net of costs (flat fee of `$5` per trade, 2 fees on reversals, plus optional `slippage_bps` on position changes), charged before applying each bar's return. `gross return` omits costs and `cost drag = gross return - total return`.
+- **Sharpe ratio:** Computed on annualized **simple excess returns** (`252 * 7` regular-session hourly bars/year for US equities, with optional annualized `risk_free_rate`, defaulting to `0.0`). Returns `null` (`N/A` in the UI) when return volatility is zero.
+- **Max drawdown:** Uses `cummax().clip(lower=CAPITAL)` so any loss from initial capital on the first active bar is counted.
+- **Test metadata:** `/backtest/{symbol}` includes `X-Test-Start`, `X-Test-End`, `X-Test-Bars`, `X-Fee`, `X-Slippage-Bps`, and `X-Risk-Free-Rate` response headers.
 
 Start the server from the repo folder.
 
@@ -62,7 +72,7 @@ docker build -t trading-api .
 docker run -p 8000:8000 trading-api
 ```
 
-Then open http://127.0.0.1:8000/docs to try both endpoints. A call to `/signals/TSLA` returns something like this.
+Open http://127.0.0.1:8000/ for the dashboard, or http://127.0.0.1:8000/docs to try all endpoints. A call to `/signals/TSLA` returns something like this.
 
 ```json
 {"symbol": "TSLA", "bar": "2026-12-09 15:30:00-05:00", "signals": {"SMA cross": -1, "Momentum": -1, "Mean reversion": 1}}
