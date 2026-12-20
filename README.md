@@ -24,10 +24,6 @@ To avoid data leakage
 - The split is in time order. Settings are chosen on the first 70% of the bars and scored on the last 30%.
 - The model labels look 20 hours ahead, so the last 20 labels of the train part are dropped.
 
-## Limitations
-
-- The data comes live from Yahoo Finance, so the numbers change every time you run the notebook.
-- The study uses one stock, one test period and a flat fee. The API can add slippage, but the notebook does not.
 
 ## How to run
 
